@@ -74,12 +74,17 @@ def cached_query(redis_client, cache_key, mongo_query, ttl=CACHE_TTL_SECONDS):
 
 def build_queries(collection):
 
+    # Every key starts with the database and collection name: the database
+    # selected by MONGODB_DATABASE also affects the result, and the prefix keeps
+    # our keys apart from other users of a shared Redis server.
+    prefix = f"cache:{collection.database.name}:{collection.name}"
+
     # Q2 – nested-field filter + sort.
     # Why cache: a fixed collection page ("Made in Italy under 2000 CZK") opened
     # by many visitors with the same parameters; prices and brands change
     # rarely, so a result a few minutes old is acceptable.
     def q2(country="Italy", max_price=2000):
-        key = f"cache:q2:country={country}:maxPrice={max_price}:sort=price_asc"
+        key = f"{prefix}:q2:country={country}:maxPrice={max_price}:sort=price_asc"
 
         def run():
             cursor = collection.find(
@@ -94,7 +99,7 @@ def build_queries(collection):
     # triggers the same query with the same range and limit and gets the same
     # result. Caching saves sorting the matching products on every page view.
     def q4(min_price=1000, max_price=3000, limit=3):
-        key = (f"cache:q4:minPrice={min_price}:maxPrice={max_price}"
+        key = (f"{prefix}:q4:minPrice={min_price}:maxPrice={max_price}"
                f":sort=price_desc:limit={limit}")
 
         def run():
@@ -112,7 +117,7 @@ def build_queries(collection):
     # the whole collection – and its result changes slowly, so statistics that
     # are a few minutes old are acceptable.
     def q7(min_stock=0):
-        key = f"cache:q7:stockGt={min_stock}:groupBy=brand.country:sort=avgPrice_desc"
+        key = f"{prefix}:q7:stockGt={min_stock}:groupBy=brand.country:sort=avgPrice_desc"
 
         def run():
             pipeline = [
@@ -181,20 +186,35 @@ def demonstrate(redis_client, title, cache_key, mongo_query):
 # ------------------------------------------------------------
 # Measurements
 # ------------------------------------------------------------
-def measure(redis_client, cache_key, mongo_query):
-    mongo_times, redis_times = [], []
+def print_measured_run(number, result, source, elapsed_ms):
+    # Every measured execution is printed too: source, time and the actual result
+    # (on one line, so that the measurement output stays readable).
+    print(f"  Run {number}: source = {source}, time = {elapsed_ms:.3f} ms, "
+          f"result = {json.dumps(result, ensure_ascii=False)}")
 
-    for _ in range(MEASURED_RUNS):
+
+def measure(redis_client, title, cache_key, mongo_query):
+    mongo_times, redis_times = [], []
+    print(f"{title}\nCache key: {cache_key}")
+
+    # MongoDB executions: the key is deleted before every run, so each run misses
+    print(f"\n  {MEASURED_RUNS}x MongoDB (cache miss):")
+    for number in range(1, MEASURED_RUNS + 1):
         redis_client.delete(cache_key)
-        _, source, elapsed_ms = cached_query(redis_client, cache_key, mongo_query)
+        result, source, elapsed_ms = cached_query(redis_client, cache_key, mongo_query)
         assert source == "MongoDB", "expected a cache miss"
+        print_measured_run(number, result, source, elapsed_ms)
         mongo_times.append(elapsed_ms)
 
-    for _ in range(MEASURED_RUNS):
-        _, source, elapsed_ms = cached_query(redis_client, cache_key, mongo_query)
+    # Redis executions: the last MongoDB run stored the result, so each run hits
+    print(f"\n  {MEASURED_RUNS}x Redis (cache hit):")
+    for number in range(1, MEASURED_RUNS + 1):
+        result, source, elapsed_ms = cached_query(redis_client, cache_key, mongo_query)
         assert source == "Redis", "expected a cache hit"
+        print_measured_run(number, result, source, elapsed_ms)
         redis_times.append(elapsed_ms)
 
+    print()
     return mongo_times, redis_times
 
 
@@ -237,7 +257,7 @@ def main():
 
         tables = []
         for title, cache_key, mongo_query in queries:
-            mongo_times, redis_times = measure(redis_client, cache_key, mongo_query)
+            mongo_times, redis_times = measure(redis_client, title, cache_key, mongo_query)
             table = results_table(title, mongo_times, redis_times)
             print(table)
             tables.append(table)
