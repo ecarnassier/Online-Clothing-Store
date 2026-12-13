@@ -93,23 +93,239 @@ CREATE TABLE events_by_visitor (
 -- ============================================================
 -- Test data (at least 30 events)
 -- ============================================================
--- TODO (team): insert the test events here. Requirements:
---   * at least 30 events, each with a unique event_id
---   * every event written to BOTH tables in one batch with the SAME event_id
---     (write the uuid literally; uuid() would generate two different ids):
---       BEGIN BATCH
---         INSERT INTO events_by_product (product_id, event_time, event_id, visitor_id, event_type, quantity, price)
---         VALUES ('p01', '2026-11-05 14:20:00+0000', 14cd83b4-ea41-505f-bc29-2800cb45c114, 'cust-07', 'purchase', 1, 499);
---         INSERT INTO events_by_visitor (visitor_id, event_time, event_id, product_id, event_type, quantity, price)
---         VALUES ('cust-07', '2026-11-05 14:20:00+0000', 14cd83b4-ea41-505f-bc29-2800cb45c114, 'p01', 'purchase', 1, 499);
---       APPLY BATCH;
---   * Q1/Q2: p01 has MORE than 5 events in November 2026 and some events
---     outside November (e.g. October)
---   * Q3: cust-07 has several events in November 2026 and some outside November
---   * Q4: p01, p05 and p09 each have MORE than 3 events
---   * a few guests (guest-...) and several registered customers (cust-...)
---   * optionally two events of p01 with the same event_time (shows why event_id
---     is part of the key)
+-- ============================================================
+-- Test data: 31 events, each written to BOTH tables in one logged batch
+-- ============================================================
+-- Products: p01 Basic Tee (499, sale 399), p02 (899), p05 Slim Fit Jeans (1290, sale 990),
+--           p09 Urban Sneaker (2490, sale 1990)
+-- Visitors: cust-03, cust-07, cust-12, cust-21 (registered); guest-a81f, guest-3c9d, guest-f27e (guests)
+-- Queried period: November 2026. Events in October and December lie outside it.
+--   p01: 3 Oct + 8 Nov + 1 Dec  -> Q1 LIMIT 5 cuts 8 November rows to 5
+--   cust-07: 3 Oct + 8 Nov + 2 Dec -> Q3 returns only the 8 November rows
+--   p01 / p05 / p09: 12 / 8 / 7 events -> Q4 PER PARTITION LIMIT 3 cuts each to 3
+-- Note: p03 is intentionally NOT used, it is reserved for the TTL demonstration.
+
+-- October: outside the Q1/Q2/Q3 range
+BEGIN BATCH
+INSERT INTO events_by_product (product_id, event_time, event_id, visitor_id, event_type, quantity, price)
+VALUES ('p01', '2026-10-08 09:15:00+0000', f38b2ffc-80a4-4f5a-91c9-bc701e7ea419, 'cust-07', 'view', 0, 499);
+INSERT INTO events_by_visitor (visitor_id, event_time, event_id, product_id, event_type, quantity, price)
+VALUES ('cust-07', '2026-10-08 09:15:00+0000', f38b2ffc-80a4-4f5a-91c9-bc701e7ea419, 'p01', 'view', 0, 499);
+APPLY BATCH;
+
+BEGIN BATCH
+INSERT INTO events_by_product (product_id, event_time, event_id, visitor_id, event_type, quantity, price)
+VALUES ('p01', '2026-10-08 09:18:00+0000', f3f49249-dc28-4f90-a5ae-c7978306d03b, 'cust-07', 'add_to_cart', 1, 499);
+INSERT INTO events_by_visitor (visitor_id, event_time, event_id, product_id, event_type, quantity, price)
+VALUES ('cust-07', '2026-10-08 09:18:00+0000', f3f49249-dc28-4f90-a5ae-c7978306d03b, 'p01', 'add_to_cart', 1, 499);
+APPLY BATCH;
+
+BEGIN BATCH
+INSERT INTO events_by_product (product_id, event_time, event_id, visitor_id, event_type, quantity, price)
+VALUES ('p05', '2026-10-15 12:05:00+0000', e5121482-3929-4d22-a255-accb1a466884, 'cust-12', 'purchase', 1, 1290);
+INSERT INTO events_by_visitor (visitor_id, event_time, event_id, product_id, event_type, quantity, price)
+VALUES ('cust-12', '2026-10-15 12:05:00+0000', e5121482-3929-4d22-a255-accb1a466884, 'p05', 'purchase', 1, 1290);
+APPLY BATCH;
+
+BEGIN BATCH
+INSERT INTO events_by_product (product_id, event_time, event_id, visitor_id, event_type, quantity, price)
+VALUES ('p01', '2026-10-21 17:40:00+0000', 6bad6be2-8e7a-46e9-9f19-950499dd251d, 'guest-a81f', 'view', 0, 499);
+INSERT INTO events_by_visitor (visitor_id, event_time, event_id, product_id, event_type, quantity, price)
+VALUES ('guest-a81f', '2026-10-21 17:40:00+0000', 6bad6be2-8e7a-46e9-9f19-950499dd251d, 'p01', 'view', 0, 499);
+APPLY BATCH;
+
+BEGIN BATCH
+INSERT INTO events_by_product (product_id, event_time, event_id, visitor_id, event_type, quantity, price)
+VALUES ('p09', '2026-10-29 20:10:00+0000', d7a7a3cc-8c3d-4f16-9293-de8fc88b2875, 'cust-07', 'view', 0, 2490);
+INSERT INTO events_by_visitor (visitor_id, event_time, event_id, product_id, event_type, quantity, price)
+VALUES ('cust-07', '2026-10-29 20:10:00+0000', d7a7a3cc-8c3d-4f16-9293-de8fc88b2875, 'p09', 'view', 0, 2490);
+APPLY BATCH;
+
+-- November: inside the queried range
+BEGIN BATCH
+INSERT INTO events_by_product (product_id, event_time, event_id, visitor_id, event_type, quantity, price)
+VALUES ('p01', '2026-11-02 10:30:00+0000', 7dabe929-c4a3-44bf-86cd-75e9bb049a79, 'cust-12', 'view', 0, 499);
+INSERT INTO events_by_visitor (visitor_id, event_time, event_id, product_id, event_type, quantity, price)
+VALUES ('cust-12', '2026-11-02 10:30:00+0000', 7dabe929-c4a3-44bf-86cd-75e9bb049a79, 'p01', 'view', 0, 499);
+APPLY BATCH;
+
+BEGIN BATCH
+INSERT INTO events_by_product (product_id, event_time, event_id, visitor_id, event_type, quantity, price)
+VALUES ('p05', '2026-11-03 13:00:00+0000', 70eb9a0a-9626-4ae6-85e8-18fac0433cbd, 'cust-03', 'view', 0, 1290);
+INSERT INTO events_by_visitor (visitor_id, event_time, event_id, product_id, event_type, quantity, price)
+VALUES ('cust-03', '2026-11-03 13:00:00+0000', 70eb9a0a-9626-4ae6-85e8-18fac0433cbd, 'p05', 'view', 0, 1290);
+APPLY BATCH;
+
+BEGIN BATCH
+INSERT INTO events_by_product (product_id, event_time, event_id, visitor_id, event_type, quantity, price)
+VALUES ('p05', '2026-11-03 13:06:00+0000', 14aa4e71-9d3c-4dec-80a6-1f933d6c51e3, 'cust-03', 'add_to_cart', 1, 1290);
+INSERT INTO events_by_visitor (visitor_id, event_time, event_id, product_id, event_type, quantity, price)
+VALUES ('cust-03', '2026-11-03 13:06:00+0000', 14aa4e71-9d3c-4dec-80a6-1f933d6c51e3, 'p05', 'add_to_cart', 1, 1290);
+APPLY BATCH;
+
+BEGIN BATCH
+INSERT INTO events_by_product (product_id, event_time, event_id, visitor_id, event_type, quantity, price)
+VALUES ('p01', '2026-11-05 14:12:00+0000', 1919e93a-d117-45ad-8988-93101c593af5, 'cust-07', 'add_to_cart', 2, 499);
+INSERT INTO events_by_visitor (visitor_id, event_time, event_id, product_id, event_type, quantity, price)
+VALUES ('cust-07', '2026-11-05 14:12:00+0000', 1919e93a-d117-45ad-8988-93101c593af5, 'p01', 'add_to_cart', 2, 499);
+APPLY BATCH;
+
+BEGIN BATCH
+INSERT INTO events_by_product (product_id, event_time, event_id, visitor_id, event_type, quantity, price)
+VALUES ('p01', '2026-11-05 14:20:00+0000', e4163207-d094-4996-82f0-ee99731c9452, 'cust-07', 'purchase', 2, 499);
+INSERT INTO events_by_visitor (visitor_id, event_time, event_id, product_id, event_type, quantity, price)
+VALUES ('cust-07', '2026-11-05 14:20:00+0000', e4163207-d094-4996-82f0-ee99731c9452, 'p01', 'purchase', 2, 499);
+APPLY BATCH;
+
+BEGIN BATCH
+INSERT INTO events_by_product (product_id, event_time, event_id, visitor_id, event_type, quantity, price)
+VALUES ('p09', '2026-11-06 18:30:00+0000', 5071950e-adec-4f11-bd83-6e77af67d461, 'cust-21', 'view', 0, 2490);
+INSERT INTO events_by_visitor (visitor_id, event_time, event_id, product_id, event_type, quantity, price)
+VALUES ('cust-21', '2026-11-06 18:30:00+0000', 5071950e-adec-4f11-bd83-6e77af67d461, 'p09', 'view', 0, 2490);
+APPLY BATCH;
+
+BEGIN BATCH
+INSERT INTO events_by_product (product_id, event_time, event_id, visitor_id, event_type, quantity, price)
+VALUES ('p05', '2026-11-09 16:20:00+0000', 59001ac9-4063-49bc-a5b0-0a2d35d14880, 'cust-07', 'view', 0, 1290);
+INSERT INTO events_by_visitor (visitor_id, event_time, event_id, product_id, event_type, quantity, price)
+VALUES ('cust-07', '2026-11-09 16:20:00+0000', 59001ac9-4063-49bc-a5b0-0a2d35d14880, 'p05', 'view', 0, 1290);
+APPLY BATCH;
+
+-- same event_time as the next p01 event -> both rows kept thanks to event_id in the key
+BEGIN BATCH
+INSERT INTO events_by_product (product_id, event_time, event_id, visitor_id, event_type, quantity, price)
+VALUES ('p01', '2026-11-11 19:45:00+0000', 5b4c8012-ede7-4d0c-bfb8-8309fadb8908, 'guest-3c9d', 'view', 0, 499);
+INSERT INTO events_by_visitor (visitor_id, event_time, event_id, product_id, event_type, quantity, price)
+VALUES ('guest-3c9d', '2026-11-11 19:45:00+0000', 5b4c8012-ede7-4d0c-bfb8-8309fadb8908, 'p01', 'view', 0, 499);
+APPLY BATCH;
+
+BEGIN BATCH
+INSERT INTO events_by_product (product_id, event_time, event_id, visitor_id, event_type, quantity, price)
+VALUES ('p01', '2026-11-11 19:45:00+0000', bef7e268-ffe9-46ab-a058-1ccace1d62e0, 'cust-21', 'view', 0, 499);
+INSERT INTO events_by_visitor (visitor_id, event_time, event_id, product_id, event_type, quantity, price)
+VALUES ('cust-21', '2026-11-11 19:45:00+0000', bef7e268-ffe9-46ab-a058-1ccace1d62e0, 'p01', 'view', 0, 499);
+APPLY BATCH;
+
+BEGIN BATCH
+INSERT INTO events_by_product (product_id, event_time, event_id, visitor_id, event_type, quantity, price)
+VALUES ('p09', '2026-11-14 11:11:00+0000', b91dddd9-1389-4372-a341-738c837a7935, 'cust-07', 'add_to_cart', 1, 2490);
+INSERT INTO events_by_visitor (visitor_id, event_time, event_id, product_id, event_type, quantity, price)
+VALUES ('cust-07', '2026-11-14 11:11:00+0000', b91dddd9-1389-4372-a341-738c837a7935, 'p09', 'add_to_cart', 1, 2490);
+APPLY BATCH;
+
+BEGIN BATCH
+INSERT INTO events_by_product (product_id, event_time, event_id, visitor_id, event_type, quantity, price)
+VALUES ('p09', '2026-11-14 11:25:00+0000', 89be9c1c-8eb5-440f-96f4-488157241955, 'cust-07', 'purchase', 1, 2490);
+INSERT INTO events_by_visitor (visitor_id, event_time, event_id, product_id, event_type, quantity, price)
+VALUES ('cust-07', '2026-11-14 11:25:00+0000', 89be9c1c-8eb5-440f-96f4-488157241955, 'p09', 'purchase', 1, 2490);
+APPLY BATCH;
+
+BEGIN BATCH
+INSERT INTO events_by_product (product_id, event_time, event_id, visitor_id, event_type, quantity, price)
+VALUES ('p01', '2026-11-18 08:55:00+0000', 24114258-751b-4c83-89a0-47dc4ac87fc0, 'cust-07', 'return', 1, 499);
+INSERT INTO events_by_visitor (visitor_id, event_time, event_id, product_id, event_type, quantity, price)
+VALUES ('cust-07', '2026-11-18 08:55:00+0000', 24114258-751b-4c83-89a0-47dc4ac87fc0, 'p01', 'return', 1, 499);
+APPLY BATCH;
+
+BEGIN BATCH
+INSERT INTO events_by_product (product_id, event_time, event_id, visitor_id, event_type, quantity, price)
+VALUES ('p02', '2026-11-20 12:00:00+0000', b766ff10-b437-4db5-a511-49bbe060a724, 'cust-07', 'view', 0, 899);
+INSERT INTO events_by_visitor (visitor_id, event_time, event_id, product_id, event_type, quantity, price)
+VALUES ('cust-07', '2026-11-20 12:00:00+0000', b766ff10-b437-4db5-a511-49bbe060a724, 'p02', 'view', 0, 899);
+APPLY BATCH;
+
+BEGIN BATCH
+INSERT INTO events_by_product (product_id, event_time, event_id, visitor_id, event_type, quantity, price)
+VALUES ('p02', '2026-11-20 12:04:00+0000', d9090b89-0655-4096-8f1a-8a1d93d20470, 'cust-07', 'add_to_cart', 1, 899);
+INSERT INTO events_by_visitor (visitor_id, event_time, event_id, product_id, event_type, quantity, price)
+VALUES ('cust-07', '2026-11-20 12:04:00+0000', d9090b89-0655-4096-8f1a-8a1d93d20470, 'p02', 'add_to_cart', 1, 899);
+APPLY BATCH;
+
+BEGIN BATCH
+INSERT INTO events_by_product (product_id, event_time, event_id, visitor_id, event_type, quantity, price)
+VALUES ('p02', '2026-11-24 17:30:00+0000', 7608d942-5d11-4a9d-9e6c-9992b5fb12e0, 'guest-f27e', 'view', 0, 899);
+INSERT INTO events_by_visitor (visitor_id, event_time, event_id, product_id, event_type, quantity, price)
+VALUES ('guest-f27e', '2026-11-24 17:30:00+0000', 7608d942-5d11-4a9d-9e6c-9992b5fb12e0, 'p02', 'view', 0, 899);
+APPLY BATCH;
+
+-- Black Friday sale prices
+BEGIN BATCH
+INSERT INTO events_by_product (product_id, event_time, event_id, visitor_id, event_type, quantity, price)
+VALUES ('p01', '2026-11-27 21:03:00+0000', e41686cd-6616-4227-9737-14726c167229, 'guest-f27e', 'add_to_cart', 3, 399);
+INSERT INTO events_by_visitor (visitor_id, event_time, event_id, product_id, event_type, quantity, price)
+VALUES ('guest-f27e', '2026-11-27 21:03:00+0000', e41686cd-6616-4227-9737-14726c167229, 'p01', 'add_to_cart', 3, 399);
+APPLY BATCH;
+
+BEGIN BATCH
+INSERT INTO events_by_product (product_id, event_time, event_id, visitor_id, event_type, quantity, price)
+VALUES ('p01', '2026-11-27 21:07:00+0000', de0279e1-7f9a-4098-8df0-5f2595f19a51, 'guest-f27e', 'purchase', 3, 399);
+INSERT INTO events_by_visitor (visitor_id, event_time, event_id, product_id, event_type, quantity, price)
+VALUES ('guest-f27e', '2026-11-27 21:07:00+0000', de0279e1-7f9a-4098-8df0-5f2595f19a51, 'p01', 'purchase', 3, 399);
+APPLY BATCH;
+
+BEGIN BATCH
+INSERT INTO events_by_product (product_id, event_time, event_id, visitor_id, event_type, quantity, price)
+VALUES ('p05', '2026-11-27 22:15:00+0000', cd73de00-81a0-4a05-ace9-da661dcf884c, 'cust-12', 'purchase', 1, 990);
+INSERT INTO events_by_visitor (visitor_id, event_time, event_id, product_id, event_type, quantity, price)
+VALUES ('cust-12', '2026-11-27 22:15:00+0000', cd73de00-81a0-4a05-ace9-da661dcf884c, 'p05', 'purchase', 1, 990);
+APPLY BATCH;
+
+BEGIN BATCH
+INSERT INTO events_by_product (product_id, event_time, event_id, visitor_id, event_type, quantity, price)
+VALUES ('p09', '2026-11-28 09:00:00+0000', e01c683e-99a4-4df0-9de3-a361c0099eba, 'guest-3c9d', 'view', 0, 1990);
+INSERT INTO events_by_visitor (visitor_id, event_time, event_id, product_id, event_type, quantity, price)
+VALUES ('guest-3c9d', '2026-11-28 09:00:00+0000', e01c683e-99a4-4df0-9de3-a361c0099eba, 'p09', 'view', 0, 1990);
+APPLY BATCH;
+
+BEGIN BATCH
+INSERT INTO events_by_product (product_id, event_time, event_id, visitor_id, event_type, quantity, price)
+VALUES ('p05', '2026-11-28 10:40:00+0000', 864fa3f3-eab0-4e9b-a5ed-0de47db4304d, 'guest-a81f', 'view', 0, 990);
+INSERT INTO events_by_visitor (visitor_id, event_time, event_id, product_id, event_type, quantity, price)
+VALUES ('guest-a81f', '2026-11-28 10:40:00+0000', 864fa3f3-eab0-4e9b-a5ed-0de47db4304d, 'p05', 'view', 0, 990);
+APPLY BATCH;
+
+BEGIN BATCH
+INSERT INTO events_by_product (product_id, event_time, event_id, visitor_id, event_type, quantity, price)
+VALUES ('p09', '2026-11-29 15:45:00+0000', 90624fe3-6b82-46c9-982f-b0f1423674a6, 'cust-03', 'purchase', 1, 1990);
+INSERT INTO events_by_visitor (visitor_id, event_time, event_id, product_id, event_type, quantity, price)
+VALUES ('cust-03', '2026-11-29 15:45:00+0000', 90624fe3-6b82-46c9-982f-b0f1423674a6, 'p09', 'purchase', 1, 1990);
+APPLY BATCH;
+
+-- December: outside the range again (newest events, visible in Q4)
+BEGIN BATCH
+INSERT INTO events_by_product (product_id, event_time, event_id, visitor_id, event_type, quantity, price)
+VALUES ('p01', '2026-12-02 10:15:00+0000', 8350a73f-7aac-419f-bb75-9e0fed1d9d16, 'cust-07', 'view', 0, 499);
+INSERT INTO events_by_visitor (visitor_id, event_time, event_id, product_id, event_type, quantity, price)
+VALUES ('cust-07', '2026-12-02 10:15:00+0000', 8350a73f-7aac-419f-bb75-9e0fed1d9d16, 'p01', 'view', 0, 499);
+APPLY BATCH;
+
+BEGIN BATCH
+INSERT INTO events_by_product (product_id, event_time, event_id, visitor_id, event_type, quantity, price)
+VALUES ('p05', '2026-12-04 19:20:00+0000', 93550840-067f-4cfc-8e1f-d3d9849acfb5, 'cust-07', 'purchase', 1, 1290);
+INSERT INTO events_by_visitor (visitor_id, event_time, event_id, product_id, event_type, quantity, price)
+VALUES ('cust-07', '2026-12-04 19:20:00+0000', 93550840-067f-4cfc-8e1f-d3d9849acfb5, 'p05', 'purchase', 1, 1290);
+APPLY BATCH;
+
+BEGIN BATCH
+INSERT INTO events_by_product (product_id, event_time, event_id, visitor_id, event_type, quantity, price)
+VALUES ('p05', '2026-12-06 14:00:00+0000', d1711cbd-2106-419e-840d-31b5397a7623, 'guest-a81f', 'purchase', 1, 1290);
+INSERT INTO events_by_visitor (visitor_id, event_time, event_id, product_id, event_type, quantity, price)
+VALUES ('guest-a81f', '2026-12-06 14:00:00+0000', d1711cbd-2106-419e-840d-31b5397a7623, 'p05', 'purchase', 1, 1290);
+APPLY BATCH;
+
+BEGIN BATCH
+INSERT INTO events_by_product (product_id, event_time, event_id, visitor_id, event_type, quantity, price)
+VALUES ('p09', '2026-12-08 20:30:00+0000', 85f184e0-b464-4554-b675-299b0c83e786, 'cust-21', 'view', 0, 2490);
+INSERT INTO events_by_visitor (visitor_id, event_time, event_id, product_id, event_type, quantity, price)
+VALUES ('cust-21', '2026-12-08 20:30:00+0000', 85f184e0-b464-4554-b675-299b0c83e786, 'p09', 'view', 0, 2490);
+APPLY BATCH;
+
+BEGIN BATCH
+INSERT INTO events_by_product (product_id, event_time, event_id, visitor_id, event_type, quantity, price)
+VALUES ('p02', '2026-12-10 09:45:00+0000', b7a1774f-1a42-421e-aba4-c70ee306f0c4, 'cust-12', 'purchase', 1, 899);
+INSERT INTO events_by_visitor (visitor_id, event_time, event_id, product_id, event_type, quantity, price)
+VALUES ('cust-12', '2026-12-10 09:45:00+0000', b7a1774f-1a42-421e-aba4-c70ee306f0c4, 'p02', 'purchase', 1, 899);
+APPLY BATCH;
 
 -- ============================================================
 -- QUERIES
