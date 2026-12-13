@@ -36,7 +36,7 @@
 --   per year, so a partition per product stays small enough; no time bucketing
 --   of the partition key is needed.
 
-//TODO CHECK KEYSPACE ON SCHOOL SERVER
+USE f26_sultaest;
 
 DROP TABLE IF EXISTS events_by_product;
 DROP TABLE IF EXISTS events_by_visitor;
